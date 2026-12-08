@@ -387,7 +387,7 @@ struct Profile
     int32_t workspaceGiB = 2;
 };
 
-Profile planProfile(Kind kind, Args const& args)
+Profile planProfile(Kind kind, Args const& args, nvinfer1::INetworkDefinition const* network)
 {
     Profile plan;
     if (kind == Kind::kEncoder)
@@ -428,6 +428,47 @@ Profile planProfile(Kind kind, Args const& args)
     if (args.workspaceGiB > 0)
     {
         plan.workspaceGiB = args.workspaceGiB;
+    }
+    if (network != nullptr)
+    {
+        // A published graph may bake a dimension at export time (the legacy
+        // aligner encoder is fixed at 800 frames). TensorRT requires the
+        // profile to match a static dimension exactly, so pin min/opt/max to
+        // whatever the graph fixed and reject an explicit wider request.
+        for (ProfileSpec& spec : plan.specs)
+        {
+            for (int32_t index = 0; index < network->getNbInputs(); ++index)
+            {
+                nvinfer1::ITensor const* input = network->getInput(index);
+                if (input == nullptr || std::strcmp(input->getName(), spec.name.c_str()) != 0)
+                {
+                    continue;
+                }
+                nvinfer1::Dims const dims = input->getDimensions();
+                if (spec.axis >= dims.nbDims || dims.d[spec.axis] < 0)
+                {
+                    continue;
+                }
+                int64_t const fixed = dims.d[spec.axis];
+                bool const explicit_limit
+                    = (std::strcmp(spec.name.c_str(), "input_features") == 0
+                       || std::strcmp(spec.name.c_str(), "input_features_mask") == 0)
+                    ? args.maxFrames > 0
+                    : (std::strcmp(spec.name.c_str(), "ts_positions") == 0)
+                        ? args.maxTimestamps > 0
+                        : args.maxSeq > 0;
+                if (explicit_limit && spec.high > fixed)
+                {
+                    fail("%s: the graph fixes this axis at %lld, so %lld cannot be requested; "
+                         "re-export the ONNX with a higher bound or lower the flag",
+                        spec.name.c_str(), static_cast<long long>(fixed),
+                        static_cast<long long>(spec.high));
+                }
+                spec.low = spec.optimum = spec.high = fixed;
+                std::printf("  %-24s graph fixes axis %d at %lld; building a fixed profile\n",
+                    spec.name.c_str(), spec.axis, static_cast<long long>(fixed));
+            }
+        }
     }
     for (ProfileSpec const& spec : plan.specs)
     {
@@ -635,7 +676,7 @@ int main(int argc, char** argv)
         return 0;
     }
 
-    Profile const plan = planProfile(kind, args);
+    Profile const plan = planProfile(kind, args, network.get());
     std::unique_ptr<nvinfer1::IBuilderConfig> config(builder->createBuilderConfig());
     if (config == nullptr)
     {
