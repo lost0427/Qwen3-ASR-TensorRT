@@ -83,7 +83,7 @@ qwen3-asr-native.exe is a fat binary and runs on all of those.
 
 A sibling <file>.onnx.data must stay next to the .onnx. Each build also writes
 <engine>.json with the TensorRT version, CUDA architecture, and profile shapes.
-Forced alignment also needs the aligner assets, published separately as
+Forced alignment also needs the fp16 aligner decoder engine built with qwen3-asr build-aligner, plus the aligner assets published separately as
 qwen3-asr-aligner-assets.zip; unpack them into the same assets directory.
 Run build-engine.exe --help for every option.
 "@ | Set-Content (Join-Path $stage "HOWTO.txt") -Encoding ASCII
