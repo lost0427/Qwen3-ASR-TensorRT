@@ -93,7 +93,7 @@ def main() -> None:
     align.add_argument("--backend", choices=("tensorrt", "tensorrt-exllama"), default="tensorrt")
     align.add_argument("--aligner-model", default="Qwen/Qwen3-ForcedAligner-0.6B")
     align.add_argument("--decoder-dir", type=Path)
-    align.add_argument("--decoder-precision", choices=("bf16", "fp16"), default="bf16")
+    align.add_argument("--decoder-precision", choices=("bf16", "fp16"), default="fp16")
     align.add_argument("--encoder-precision", choices=("bf16", "fp16"), default=None)
     align.add_argument("--decoder-engine", type=Path)
     align.add_argument("--engine", type=Path)
@@ -175,7 +175,7 @@ def main() -> None:
     build_aligner.add_argument("--aligner-model", default="Qwen/Qwen3-ForcedAligner-0.6B")
     build_aligner.add_argument("--output-dir", type=Path)
     build_aligner.add_argument("--workspace-gib", type=int, default=2)
-    build_aligner.add_argument("--decoder-precision", choices=("bf16", "fp16", "both"), default="both")
+    build_aligner.add_argument("--decoder-precision", choices=("bf16", "fp16", "both"), default="fp16")
     build_aligner.add_argument(
         "--preset",
         choices=("window", "long"),

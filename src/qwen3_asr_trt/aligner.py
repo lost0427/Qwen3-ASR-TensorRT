@@ -473,6 +473,29 @@ def export_aligner_encoder(
             "input_features_mask": {1: torch.export.Dim("masked", min=100, max=max_frames)},
         },
     )
+    _assert_dynamic_window(output_path)
+
+
+def _assert_dynamic_window(path: Path) -> None:
+    """Reject an export that baked the window size into the graph.
+
+    A fixed 800-frame graph cannot be used by the runtime's warm-up and cannot
+    be widened later, so fail at export time instead of publishing it.
+    """
+    import onnx
+
+    graph = onnx.load(str(path), load_external_data=False)
+    axes = {"input_features": 2, "input_features_mask": 1}
+    for value in graph.graph.input:
+        axis = axes.get(value.name)
+        if axis is None:
+            continue
+        dims = value.type.tensor_type.shape.dim
+        if axis >= len(dims) or dims[axis].dim_value:
+            raise RuntimeError(
+                f"{path.name}: {value.name} axis {axis} was exported as a fixed size; "
+                "the ONNX exporter lost its dynamic shape"
+            )
 
 
 def export_aligner_decoder(model_id: str, output_dir: Path) -> Path:
