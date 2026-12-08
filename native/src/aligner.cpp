@@ -14,6 +14,8 @@
 // Kernels this runtime adds (ops.cu).
 void embed_launch(void* out, const void* table, const void* ids, int count, int hidden,
                   cudaStream_t stream);
+void scatter_audio_launch(void* out, const void* audio, int first, int audio_count, int hidden,
+                          cudaStream_t stream);
 void scatter_audio_half_launch(void* out, const void* audio, int first, int audio_count, int hidden,
                                cudaStream_t stream);
 void argmax_rows_launch(const void* logits, int rows, int columns, void* out, cudaStream_t stream);
@@ -25,6 +27,22 @@ namespace {
 constexpr int kHidden = 1024;
 constexpr int kTimestampBins = 5000;
 constexpr float kTimestampStepMs = 80.0f;
+
+nvinfer1::DataType tensor_dtype(Engine const* engine, char const* name) {
+  for (int index = 0; index < engine->num_io(); ++index) {
+    if (std::strcmp(engine->name(index), name) == 0) return engine->dtype(index);
+  }
+  throw std::runtime_error(std::string("engine has no tensor named ") + name);
+}
+
+char const* dtype_name(nvinfer1::DataType type) {
+  switch (type) {
+    case nvinfer1::DataType::kFLOAT: return "fp32";
+    case nvinfer1::DataType::kHALF: return "fp16";
+    case nvinfer1::DataType::kBF16: return "bf16";
+    default: return "unsupported";
+  }
+}
 
 // Unicode classes as written by native/tools/gen_aligner_assets.py.
 enum CharClass : int {
@@ -174,6 +192,31 @@ Aligner::Aligner(const std::string& assets, const std::string& encoder_engine,
   encoder_ = new Engine(encoder_engine);
   decoder_ = new Engine(decoder_engine);
 
+  // The aligner kernels and the embedding table are fp16; a bf16 decoder
+  // silently produces one constant timestamp bin per slot, so refuse it here
+  // instead of returning wrong timings.
+  const nvinfer1::DataType decoder_input = tensor_dtype(decoder_, "inputs_embeds");
+  if (decoder_input != nvinfer1::DataType::kHALF) {
+    throw std::runtime_error(
+        std::string("aligner: the decoder engine must use fp16 inputs_embeds, got ") +
+        dtype_name(decoder_input) +
+        "; rebuild it with `qwen3-asr build-aligner --decoder-precision fp16`");
+  }
+  const nvinfer1::DataType decoder_logits = tensor_dtype(decoder_, "logits");
+  if (decoder_logits != nvinfer1::DataType::kHALF) {
+    throw std::runtime_error(std::string("aligner: the decoder engine must emit fp16 logits, got ") +
+                             dtype_name(decoder_logits));
+  }
+  const nvinfer1::DataType encoder_output = tensor_dtype(encoder_, "audio_embeddings");
+  if (encoder_output == nvinfer1::DataType::kBF16) {
+    encoder_bf16_ = true;
+  } else if (encoder_output == nvinfer1::DataType::kHALF) {
+    encoder_bf16_ = false;
+  } else {
+    throw std::runtime_error(std::string("aligner: unsupported encoder output type ") +
+                             dtype_name(encoder_output));
+  }
+
   const std::vector<char> blob = read_file(assets + "/aligner_embed.bin");
   if (blob.size() < 12) throw std::runtime_error("bad aligner embedding asset");
   uint32_t magic = 0;
@@ -190,8 +233,13 @@ Aligner::Aligner(const std::string& assets, const std::string& encoder_engine,
   cuda_check(cudaMalloc(&valid_, 8), "cudaMalloc valid");
 
   // Warm both engines so the first request does not pay TRT tactic and kernel
-  // setup; one second of silence is enough to run every kernel once.
-  align(std::vector<float>(16000, 0.0f), "warm up", "English");
+  // setup. Eight seconds covers the legacy fixed-window export and stays
+  // inside a dynamic profile; smaller engines warm up with their own ceiling.
+  int warm_frames = 800;
+  const int engine_max = encoder_->profile_max("input_features", 2);
+  if (engine_max > 0 && engine_max < warm_frames) warm_frames = engine_max;
+  if (warm_frames < 1) warm_frames = 1;
+  align(std::vector<float>(static_cast<size_t>(warm_frames) * 160, 0.0f), "warm up", "English");
   warmed_ = true;
 }
 
@@ -579,7 +627,12 @@ std::vector<AlignerItem> Aligner::align(const std::vector<float>& pcm, const std
 
   const auto decoder_started = std::chrono::steady_clock::now();
   embed_launch(hidden_, embed_table_, ids_, sequence, kHidden, nullptr);
-  scatter_audio_half_launch(hidden_, audio_, 1, audio_tokens, kHidden, nullptr);
+  if (encoder_bf16_) {
+    // The bf16 encoder output is converted into the fp16 hidden state.
+    scatter_audio_launch(hidden_, audio_, 1, audio_tokens, kHidden, nullptr);
+  } else {
+    scatter_audio_half_launch(hidden_, audio_, 1, audio_tokens, kHidden, nullptr);
+  }
 
   decoder_->set_shape("inputs_embeds", nvinfer1::Dims{3, {1, sequence, kHidden}});
   decoder_->set_shape("ts_positions", nvinfer1::Dims{2, {1, timestamps}});

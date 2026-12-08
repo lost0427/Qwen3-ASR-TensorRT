@@ -75,6 +75,7 @@ class Aligner {
 
   std::string mel_device_;
   bool warmed_ = false;
+  bool encoder_bf16_ = false;
   AlignerTokenizer tokenizer_;
   MelAssets mel_assets_;
   MelDeviceTables tables_;
