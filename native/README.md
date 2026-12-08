@@ -96,7 +96,10 @@ build-engine.exe --onnx asr-prefill.onnx --out asr-prefill.fp16.engine --max-seq
 
 The graph kind is detected from the input names. `--max-frames` and `--max-seq`
 have to stay inside the bounds baked into the ONNX at export time; a wider
-window or a longer prompt needs a fresh export. `--parse-only` prints the graph
+window or a longer prompt needs a fresh export. When a graph fixes an axis at
+export time (the legacy aligner encoder is fixed at 800 frames), the profile is
+pinned to that value and an explicit larger `--max-frames` is rejected with a
+message to re-export. `--parse-only` prints the graph
 without building, `--help` lists the profile options, and every build writes
 `<engine>.json` with the TensorRT version, CUDA architecture and profile shapes.
 Keep the `<file>.onnx.data` next to its `.onnx`.
@@ -231,11 +234,18 @@ emit the timestamp bins, and the monotonic repair is the reference algorithm.
 
 ```powershell
 qwen3-asr-native.exe --align `
-  --encoder artifacts\qwen3-forcedaligner-0.6b\aligner-encoder-window.fp16.engine `
+  --encoder artifacts\qwen3-forcedaligner-0.6b\aligner-encoder-window.bf16.engine `
   --decoder artifacts\qwen3-forcedaligner-0.6b\aligner-decoder-window.fp16.engine `
   --assets native\assets --language English `
   --text "Stuff it into you his belly counseled him" audio.flac
 ```
+
+The decoder engine must be the **fp16** build: the timestamp kernels and the
+embedding table are fp16, and the runtime rejects a bf16 decoder instead of
+returning constant bins. The encoder may be bf16 or fp16; bf16 output is
+converted on the fly. `qwen3-asr build-aligner` defaults to the fp16 decoder,
+and `build-engine` pins the profile to an axis a graph fixed at export time
+(the legacy aligner encoder is fixed at 800 frames).
 
 `--format srt|txt` and `--output FILE` mirror the Python flags and produce
 byte-identical subtitles. The JSON carries `timings` with `preprocessingMs`,

@@ -29,6 +29,10 @@ ONNX export of the audio encoder from [Qwen/Qwen3-ForcedAligner-0.6B](https://hu
 | --- | --- | --- |
 | BF16 | `aligner-encoder-window.bf16.onnx`, `aligner-encoder-window.bf16.onnx.data` | Reference export for GPUs with BF16 support |
 
+> **Note:** the currently published `aligner-encoder-window.bf16.onnx` is a legacy export that fixes the window at
+> 800 frames (8 s). The exporter now asserts dynamic axes; re-run `qwen3-asr build-aligner` to regenerate it before
+> relying on `--max-frames` or `--preset long`. `build-engine` accepts the fixed graph only at 800 frames.
+
 The export applies the aligner encoder's `proj1/act/proj2` output projection inside the graph. TensorRT `.engine` files are built locally for the target GPU.
 
 ### Requirements

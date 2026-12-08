@@ -301,11 +301,13 @@ uv run qwen3-asr --model Qwen/Qwen3-ASR-1.7B-hf benchmark .\audio.wav --backend 
 uv run qwen3-asr align .\audio.wav --text-file .\transcript.txt --language English --format srt --output .\audio.srt
 ```
 
-`align` uses the TensorRT encoder and a TensorRT bf16 aligner decoder by default.
-It supports `--format json`, `--format srt`, and `--format txt`; `--text` can be
-used instead of `--text-file`. `--decoder-precision fp16` selects the fp16 engine, which is about 8% faster,
-`--backend tensorrt-exllama` selects the EXL3 decoder, and `--engine` /
-`--decoder-engine` point at specific builds.
+`align` uses the TensorRT encoder and a TensorRT fp16 aligner decoder by default;
+the native runtime requires that fp16 decoder. It supports `--format json`,
+`--format srt`, and `--format txt`; `--text` can be used instead of
+`--text-file`. `--decoder-precision bf16` selects the bf16 engine for the Python
+runtime (the native `--align` path rejects it), `--backend tensorrt-exllama`
+selects the EXL3 decoder, and `--engine` / `--decoder-engine` point at specific
+builds.
 
 `--aligner-preset long` switches to the 5-minute engines. The limits are the
 engine profiles: the default `window` set takes 36 s of audio and 128 words

@@ -32,6 +32,10 @@ which integrates the pipeline.
 | BF16 | `aligner-decoder-window.bf16.onnx`, `aligner-decoder-window.bf16.onnx.data` | Reference export for GPUs with BF16 support |
 | FP16 | `aligner-decoder-window.fp16.onnx`, `aligner-decoder-window.fp16.onnx.data` | Compatibility export for older NVIDIA GPUs |
 
+The native runtime (`qwen3-asr-native.exe --align`) requires the **fp16** export:
+its timestamp kernels and embedding table are fp16 and it rejects a bf16 decoder.
+The Python aligner accepts either precision.
+
 The `window` profile accepts up to 1024 tokens and 256 timestamp slots, which is
 36 s of audio and 128 words. TensorRT `.engine` files are not included because
 they depend on the target GPU architecture and TensorRT build environment.
